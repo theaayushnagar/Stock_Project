@@ -1,16 +1,19 @@
-# This is a sample Python script.
-
-# Press Ctrl+F5 to execute it or replace it with your code.
-# Press Double Shift to search everywhere for classes, files, tool windows, actions, and settings.
-
-
-def print_hi(name):
-    # Use a breakpoint in the code line below to debug your script.
-    print(f'Hi, {name}')  # Press F9 to toggle the breakpoint.
-
-
-# Press the green button in the gutter to run the script.
-if __name__ == '__main__':
-    print_hi('PyCharm')
-
-# See PyCharm help at https://www.jetbrains.com/help/pycharm/
+import yfinance as yf
+from pprint import pprint
+from datetime import date
+from dotenv import load_dotenv
+import os
+import requests
+load_dotenv()
+api_key = os.getenv("API_KEY")
+url = (
+    f"https://finnhub.io/api/v1/stock/financials-reported"
+    f"?symbol=AAPL&freq=annual&token={api_key}"
+)
+data = requests.get(url).json()
+pprint(data)
+stock = yf.Ticker("TCS.NS")
+info = stock.info
+book_value = info['bookValue']
+current_price = info['currentPrice']
+today = date.today()
