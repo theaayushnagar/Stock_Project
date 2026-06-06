@@ -6,14 +6,21 @@ import os
 import requests
 load_dotenv()
 api_key = os.getenv("API_KEY")
+user_input = input("Choose which stock you want to pick: ").upper()
+
 url = (
-    f"https://finnhub.io/api/v1/stock/financials-reported"
-    f"?symbol=AAPL&freq=annual&token={api_key}"
+        f"https://www.alphavantage.co/query"
+        f"?function=EARNINGS"
+        f"&symbol={user_input}"
+        f"&apikey={api_key}"
 )
 data = requests.get(url).json()
-pprint(data)
-stock = yf.Ticker("TCS.NS")
+
+eps_for_10_years = {
+    item["fiscalDateEnding"][:4]: float(item["reportedEPS"])
+    for item in data["annualEarnings"][:10]
+}
+stock = yf.Ticker(user_input)
 info = stock.info
-book_value = info['bookValue']
-current_price = info['currentPrice']
-today = date.today()
+book_value = info["bookValue"]
+current_price = info["currentPrice"]
