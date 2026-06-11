@@ -1,12 +1,10 @@
 import yfinance as yf
-from pprint import pprint
 from datetime import date
 from dotenv import load_dotenv
 import os
 import requests
 import pandas as pd
 import matplotlib
-import time
 import streamlit
 import flask
 load_dotenv()
@@ -15,52 +13,70 @@ class Analyze:
     def analyze_stock(self, query):
         print(f"\n--- Processing: {query} ---")
         search_url = (
-            f"https://www.alphavantage.co/query"
-            f"?function=SYMBOL_SEARCH"
-            f"&keywords={query}"
+            f"https://api.twelvedata.com/symbol_search"
+            f"?symbol={query}"
             f"&apikey={api_key}"
         )
         search_data = requests.get(search_url).json()
-        if "Note" in search_data or "Information" in search_data:
-            print("Alpha Vantage API limit reached. Please wait a minute and try again.")
+        if search_data.get("status") == "error":
             return
-        if not search_data.get("bestMatches"):
-            print(f"No stock found for '{query}'.")
+        matches = search_data.get("data", [])
+        if not matches:
             return
-        matches = search_data["bestMatches"]
         best_match = matches[0]
-        clean_query = query.upper().replace(" ", "")
-        for m in matches[:5]:
-            if m.get("1. symbol", "").upper().split(".")[0] == clean_query:
-                best_match = m
-                break
-        indian_matches = [
-            m for m in matches[:5] 
-            if "India" in m.get("4. region", "") and clean_query == m.get("1. symbol", "").upper().split(".")[0]
-        ]
+        indian_matches = [m for m in matches if m.get("country") == "India"]
         if indian_matches:
-            best_match = next((m for m in indian_matches if m["1. symbol"].upper().endswith(".NSE")), 
-                         next((m for m in indian_matches if m["1. symbol"].upper().endswith(".BSE")), indian_matches[0]))
-        symbol = best_match["1. symbol"]
+            best_match = next((m for m in indian_matches if m.get("exchange") == "NSE"), 
+                         next((m for m in indian_matches if m.get("exchange") == "BSE"), indian_matches[0]))
+        else:
+            best_match = next((m for m in matches if m.get("exchange") in ["NASDAQ", "NYSE"]), matches[0])
+        symbol = best_match["symbol"]
+        exchange = best_match.get("exchange", "")
+        td_symbol = f"{symbol}:{exchange}" if exchange else symbol
+        current_year = date.today().year
         earnings_url = (
-            f"https://www.alphavantage.co/query"
-            f"?function=EARNINGS"
-            f"&symbol={symbol}"
+            f"https://api.twelvedata.com/earnings"
+            f"?symbol={td_symbol}"
             f"&apikey={api_key}"
         )
         data = requests.get(earnings_url).json()
         eps_dictionary = {}
-        if "annualEarnings" in data:
-            eps_dictionary = {
-                item["fiscalDateEnding"][:4]: float(item["reportedEPS"])
-                for item in data["annualEarnings"][:10]
-            }
-        yf_symbol = symbol.replace(".NSE", ".NS").replace(".BSE", ".BO")
-        if ".NS" not in yf_symbol and ".BO" not in yf_symbol and best_match.get("4. region") == "India":
-             yf_symbol = f"{yf_symbol}.NS"
+        if "earnings" in data:
+            temp_yearly = {}
+            seen_dates = set()
+            for item in data["earnings"]:
+                report_date = item["date"]
+                year = report_date[:4]
+                if item.get("eps_actual") is not None and int(year) <= current_year:
+                    if report_date not in seen_dates:
+                        temp_yearly.setdefault(year, []).append(float(item["eps_actual"]))
+                        seen_dates.add(report_date)
+            for year, vals in temp_yearly.items():
+                eps_dictionary[year] = round(sum(vals), 2)
+
+        yf_symbol = symbol
+        if exchange == "NSE":
+            yf_symbol = f"{symbol}.NS"
+        elif exchange == "BSE":
+            yf_symbol = f"{symbol}.BO"
+        elif best_match.get("country") == "India" and ".NS" not in yf_symbol:
+            yf_symbol = f"{symbol}.NS"
         stock = yf.Ticker(yf_symbol)
-        info = stock.info
-        if not eps_dictionary:
+        try:
+            splits = stock.splits.sort_index(ascending=False)
+            if not splits.empty:
+                for split_date, ratio in splits.items():
+                    split_year = split_date.year
+                    for year in eps_dictionary.keys():
+                        if int(year) < split_year:
+                            eps_dictionary[year] = round(eps_dictionary[year] / ratio, 2)
+        except Exception:
+            pass
+        try:
+            info = stock.info
+        except Exception:
+            info = {}
+        if len(eps_dictionary) < 2:
             financials = stock.financials
             if not financials.empty:
                 target_row = 'Basic EPS' if 'Basic EPS' in financials.index else 'Diluted EPS'
@@ -77,31 +93,55 @@ class Analyze:
                                 num_val = float(temp_numeric)
                             if not pd.isna(num_val):
                                 year_key = str(getattr(dt, 'year', str(dt)[:4]))
-                                eps_dictionary[year_key] = round(num_val, 2)
+                                if year_key not in eps_dictionary:
+                                    eps_dictionary[year_key] = float(round(num_val, 2))
                         except (ValueError, TypeError, IndexError):
                             continue
+        eps_dictionary = dict(sorted(eps_dictionary.items(), reverse=True))
         currency = info.get("currency", "Unknown")
-        book_value = info.get("bookValue") or info.get("priceToBook")
         current_price = info.get("currentPrice") or info.get("regularMarketPrice")
+        if current_price is None:
+            try:
+                current_price = getattr(stock.fast_info, 'last_price', None)
+            except:
+                pass
+        total_debt = info.get("totalDebt")
+        net_income = info.get("netIncomeToCommon")
+        free_cash_flow = info.get("freeCashflow")
+        if free_cash_flow is None:
+            try:
+                cf = stock.cashflow
+                if not cf.empty:
+                    if 'Free Cash Flow' in cf.index:
+                        free_cash_flow = float(cf.loc['Free Cash Flow'].iloc[0])
+                    elif 'Operating Cash Flow' in cf.index and 'Capital Expenditure' in cf.index:
+                        free_cash_flow = float(cf.loc['Operating Cash Flow'].iloc[0] + cf.loc['Capital Expenditure'].iloc[0])
+            except Exception:
+                pass
         if current_price is None:
             try:
                 history = stock.history(period="1d")
                 if not history.empty:
-                    current_price = history['Close'].iloc[-1]
+                    current_price = float(history['Close'].iloc[-1])
             except Exception:
                 pass
+        book_value = info.get("bookValue")
+        if not book_value and info.get("priceToBook") and current_price:
+            book_value = current_price / info.get("priceToBook")
         date_current = date.today().strftime("%Y-%m-%d")
-        print(f"Targeting symbol: {symbol} (Yahoo: {yf_symbol})")
-        print(f"eps_dictionary: {eps_dictionary}")
-        print(f"date_current: {date_current}")
-        print(f"book_value: {book_value}")
-        print(f"current_price: {current_price} {currency}")
+        print(f"Targeting symbol: {yf_symbol} (Native: {symbol})")
+        print(f"Currency: {currency} | Exchange: {exchange}")
+        print(f"EPS Type: Annualized Fiscal (Adjusted for Splits)")
+        print(f"EPS History: {dict(list(eps_dictionary.items())[:5])}") # Show top 5 years
+        print(f"Analysis Date: {date_current}")
+        print(f"Price: {current_price} | Book Value: {round(book_value, 2) if book_value else 'N/A'}")
+        print(f"Debt: {total_debt if total_debt else 'N/A'}")
+        print(f"Net Income: {net_income if net_income else 'N/A'}")
+        print(f"Free Cash Flow: {free_cash_flow if free_cash_flow else 'N/A'}")
         print("-" * 30)
 analyzer = Analyze()
 analyzer.analyze_stock("RELIANCE")
-time.sleep(12)
 analyzer.analyze_stock("HDFC BANK")
-time.sleep(12)
 analyzer.analyze_stock("Apple")
 user_query = input("\nEnter another Stock Name or Ticker (e.g., 'Apple'): ")
 analyzer.analyze_stock(user_query)
