@@ -7,17 +7,23 @@ import pandas as pd
 import matplotlib
 import streamlit
 import flask
+import time
+import pprint
 load_dotenv()
 api_key = os.getenv("API_KEY")
 class Analyze:
     def analyze_stock(self, query):
-        print(f"\n--- Processing: {query} ---")
+        eps_dictionary = {}
         search_url = (
             f"https://api.twelvedata.com/symbol_search"
             f"?symbol={query}"
             f"&apikey={api_key}"
         )
-        search_data = requests.get(search_url).json()
+        try:
+            search_response = requests.get(search_url)
+            search_data = search_response.json()
+        except Exception:
+            return
         if search_data.get("status") == "error":
             return
         matches = search_data.get("data", [])
@@ -26,34 +32,37 @@ class Analyze:
         best_match = matches[0]
         indian_matches = [m for m in matches if m.get("country") == "India"]
         if indian_matches:
-            best_match = next((m for m in indian_matches if m.get("exchange") == "NSE"), 
+            best_match = next((m for m in indian_matches if m.get("exchange") == "NSE"),
                          next((m for m in indian_matches if m.get("exchange") == "BSE"), indian_matches[0]))
         else:
             best_match = next((m for m in matches if m.get("exchange") in ["NASDAQ", "NYSE"]), matches[0])
         symbol = best_match["symbol"]
         exchange = best_match.get("exchange", "")
         td_symbol = f"{symbol}:{exchange}" if exchange else symbol
-        current_year = date.today().year
         earnings_url = (
             f"https://api.twelvedata.com/earnings"
             f"?symbol={td_symbol}"
             f"&apikey={api_key}"
         )
-        data = requests.get(earnings_url).json()
-        eps_dictionary = {}
+        try:
+            earnings_response = requests.get(earnings_url)
+            data = earnings_response.json()
+        except Exception:
+            data = {}
         if "earnings" in data:
             temp_yearly = {}
-            seen_dates = set()
+            seen_months = set()
             for item in data["earnings"]:
                 report_date = item["date"]
+                eps_val = item.get("eps_actual")
                 year = report_date[:4]
-                if item.get("eps_actual") is not None and int(year) <= current_year:
-                    if report_date not in seen_dates:
-                        temp_yearly.setdefault(year, []).append(float(item["eps_actual"]))
-                        seen_dates.add(report_date)
+                year_month = report_date[:7]
+                if eps_val is not None:
+                    if year_month not in seen_months:
+                        temp_yearly.setdefault(year, []).append(float(eps_val))
+                        seen_months.add(year_month)
             for year, vals in temp_yearly.items():
                 eps_dictionary[year] = round(sum(vals), 2)
-
         yf_symbol = symbol
         if exchange == "NSE":
             yf_symbol = f"{symbol}.NS"
@@ -62,6 +71,13 @@ class Analyze:
         elif best_match.get("country") == "India" and ".NS" not in yf_symbol:
             yf_symbol = f"{symbol}.NS"
         stock = yf.Ticker(yf_symbol)
+        try:
+            info = stock.info
+        except Exception:
+            info = {}
+        if info.get("trailingEps"):
+            current_year_str = str(date.today().year)
+            eps_dictionary[current_year_str] = float(round(info.get("trailingEps"), 2))
         try:
             splits = stock.splits.sort_index(ascending=False)
             if not splits.empty:
@@ -72,11 +88,7 @@ class Analyze:
                             eps_dictionary[year] = round(eps_dictionary[year] / ratio, 2)
         except Exception:
             pass
-        try:
-            info = stock.info
-        except Exception:
-            info = {}
-        if len(eps_dictionary) < 2:
+        if len(eps_dictionary) < 4:
             financials = stock.financials
             if not financials.empty:
                 target_row = 'Basic EPS' if 'Basic EPS' in financials.index else 'Diluted EPS'
@@ -106,7 +118,19 @@ class Analyze:
             except:
                 pass
         total_debt = info.get("totalDebt")
-        net_income = info.get("netIncomeToCommon")
+        if total_debt is None:
+            try:
+                bs = stock.balance_sheet
+                total_debt = float(bs.loc['Total Debt'].iloc[0]) if 'Total Debt' in bs.index else None
+            except Exception:
+                pass
+        net_income = info.get("netIncomeToCommon") or info.get("netIncome")
+        if net_income is None:
+            try:
+                is_stmt = stock.financials
+                net_income = float(is_stmt.loc['Net Income'].iloc[0]) if 'Net Income' in is_stmt.index else None
+            except Exception:
+                pass
         free_cash_flow = info.get("freeCashflow")
         if free_cash_flow is None:
             try:
@@ -114,8 +138,13 @@ class Analyze:
                 if not cf.empty:
                     if 'Free Cash Flow' in cf.index:
                         free_cash_flow = float(cf.loc['Free Cash Flow'].iloc[0])
-                    elif 'Operating Cash Flow' in cf.index and 'Capital Expenditure' in cf.index:
-                        free_cash_flow = float(cf.loc['Operating Cash Flow'].iloc[0] + cf.loc['Capital Expenditure'].iloc[0])
+                    else:
+                        ocf_labels = ['Operating Cash Flow', 'Cash Flow From Operating Activities']
+                        capex_labels = ['Capital Expenditure', 'Capital Expenditures', 'Investments In Property Plant And Equipment']
+                        ocf = next((float(cf.loc[label].iloc[0]) for label in ocf_labels if label in cf.index), 0)
+                        capex = next((float(cf.loc[label].iloc[0]) for label in capex_labels if label in cf.index), 0)
+                        if ocf != 0:
+                            free_cash_flow = float(ocf + capex)
             except Exception:
                 pass
         if current_price is None:
@@ -129,19 +158,21 @@ class Analyze:
         if not book_value and info.get("priceToBook") and current_price:
             book_value = current_price / info.get("priceToBook")
         date_current = date.today().strftime("%Y-%m-%d")
-        print(f"Targeting symbol: {yf_symbol} (Native: {symbol})")
-        print(f"Currency: {currency} | Exchange: {exchange}")
-        print(f"EPS Type: Annualized Fiscal (Adjusted for Splits)")
-        print(f"EPS History: {dict(list(eps_dictionary.items())[:5])}") # Show top 5 years
-        print(f"Analysis Date: {date_current}")
-        print(f"Price: {current_price} | Book Value: {round(book_value, 2) if book_value else 'N/A'}")
-        print(f"Debt: {total_debt if total_debt else 'N/A'}")
-        print(f"Net Income: {net_income if net_income else 'N/A'}")
-        print(f"Free Cash Flow: {free_cash_flow if free_cash_flow else 'N/A'}")
-        print("-" * 30)
+        industry_name = info.get("industry")
+        div_yield = info.get("dividendYield")
+        price = current_price
+        debt = total_debt
+        net_inc = net_income
+        free_c_f = free_cash_flow
+        eps = eps_dictionary
+        bv = book_value
+        ind = industry_name
+        div = div_yield
+        return symbol, yf_symbol, currency, exchange, eps, date_current, price, bv, debt, net_inc, free_c_f, ind, div
 analyzer = Analyze()
-analyzer.analyze_stock("RELIANCE")
-analyzer.analyze_stock("HDFC BANK")
-analyzer.analyze_stock("Apple")
-user_query = input("\nEnter another Stock Name or Ticker (e.g., 'Apple'): ")
-analyzer.analyze_stock(user_query)
+result = analyzer.analyze_stock("RELIANCE")
+if result:
+    sym, tk, curr, exch, eps_h, dt, prc, bv, dbt, inc, fcf, ind, div = result
+    pe_ratio = prc / list(eps_h.values())[0] if eps_h and prc else "N/A"
+    print(f"RELIANCE P/E Ratio: {pe_ratio}")
+    print(f"Industry: {ind} | Dividend Yield: {div}")
