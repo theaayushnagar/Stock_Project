@@ -41,7 +41,7 @@ class Analyze:
         td_symbol = f"{symbol}:{exchange}" if exchange else symbol
         earnings_url = (
             f"https://api.twelvedata.com/earnings"
-            f"?symbol={td_symbol}"
+            f"?symbol={query}"
             f"&apikey={api_key}"
         )
         try:
@@ -110,6 +110,7 @@ class Analyze:
                         except (ValueError, TypeError, IndexError):
                             continue
         eps_dictionary = dict(sorted(eps_dictionary.items(), reverse=True))
+        eps_list = list(eps_dictionary.values())
         currency = info.get("currency", "Unknown")
         current_price = info.get("currentPrice") or info.get("regularMarketPrice")
         if current_price is None:
@@ -164,15 +165,15 @@ class Analyze:
         debt = total_debt
         net_inc = net_income
         free_c_f = free_cash_flow
-        eps = eps_dictionary
+        eps = eps_list
         bv = book_value
         ind = industry_name
-        div = div_yield
-        return symbol, yf_symbol, currency, exchange, eps, date_current, price, bv, debt, net_inc, free_c_f, ind, div
-analyzer = Analyze()
-result = analyzer.analyze_stock("RELIANCE")
-if result:
-    sym, tk, curr, exch, eps_h, dt, prc, bv, dbt, inc, fcf, ind, div = result
-    pe_ratio = prc / list(eps_h.values())[0] if eps_h and prc else "N/A"
-    print(f"RELIANCE P/E Ratio: {pe_ratio}")
-    print(f"Industry: {ind} | Dividend Yield: {div}")
+        div = div_yield 
+        eps_gr = ((eps[0]/eps[-1])**(1/(len(eps)-1))-1) *100
+        eps_gr_year_w = ((eps[0] - eps[1])/eps[1])* 100
+        pe_ratio = price/eps[0]
+        intrinsic_pe = max(10, min(eps_gr, 30))
+        intrinsic_value = intrinsic_pe*eps[0]
+        peg_ration = pe_ratio/eps_gr
+a = Analyze()
+a.analyze_stock("apple")
