@@ -156,24 +156,44 @@ class Analyze:
             except Exception:
                 pass
         book_value = info.get("bookValue")
-        if not book_value and info.get("priceToBook") and current_price:
-            book_value = current_price / info.get("priceToBook")
         date_current = date.today().strftime("%Y-%m-%d")
         industry_name = info.get("industry")
         div_yield = info.get("dividendYield")
-        price = current_price
+        price = float(current_price) if current_price is not None else 0
         debt = total_debt
         net_inc = net_income
         free_c_f = free_cash_flow
         eps = eps_list
-        bv = book_value
+        bv = float(book_value) if book_value is not None else 0
         ind = industry_name
-        div = div_yield 
-        eps_gr = ((eps[0]/eps[-1])**(1/(len(eps)-1))-1) *100
-        eps_gr_year_w = ((eps[0] - eps[1])/eps[1])* 100
-        pe_ratio = price/eps[0]
+        div = div_yield
+        sales = info.get("totalRevenue")
+        eps_gr = 0
+        if len(eps) > 1 and eps[-1] != 0:
+            eps_gr = ((eps[0] / eps[-1]) ** (1 / (len(eps) - 1)) - 1) * 100
+        eps_gr_year_w = 0
+        if len(eps) > 1 and eps[1] != 0:
+            eps_gr_year_w = ((eps[0] - eps[1]) / eps[1]) * 100
+        pe_ratio = 0
+        if len(eps) > 0 and eps[0] != 0:
+            pe_ratio = price / eps[0]
         intrinsic_pe = max(10, min(eps_gr, 30))
-        intrinsic_value = intrinsic_pe*eps[0]
-        peg_ration = pe_ratio/eps_gr
+        intrinsic_value = 0
+        if len(eps) > 0:
+            intrinsic_value = intrinsic_pe * eps[0]
+        peg_ratio = 0
+        if eps_gr != 0:
+            peg_ratio = pe_ratio / eps_gr
+        bv_ratio = 0
+        if bv != 0:
+            bv_ratio = price / bv
+        roe = 0
+        if book_value != 0:
+            roe = eps[0]/book_value
+        fcf_ratio = 0
+        if sales != 0:
+            fcf_ratio = free_c_f/sales
+        
+
 a = Analyze()
 a.analyze_stock("apple")
