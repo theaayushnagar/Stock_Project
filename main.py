@@ -4,30 +4,55 @@ from dotenv import load_dotenv
 import os
 import requests
 import pandas as pd
-import matplotlib
-import streamlit
-import flask
-import time
-import pprint
 load_dotenv()
 api_key = os.getenv("API_KEY")
+
+
+def safe_float(value, default=0):
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if pd.isna(number):
+        return default
+    return number
+
+
+def safe_divide(numerator, denominator, default=0):
+    numerator = safe_float(numerator, None)
+    denominator = safe_float(denominator, None)
+    if numerator is None or denominator in (None, 0):
+        return default
+    return numerator / denominator
+
+
 class Analyze:
     def analyze_stock(self, query):
+        query = query.strip()
+        if not query:
+            print("Please enter a stock symbol or company name.")
+            return
+        if not api_key:
+            print("Missing API_KEY in your .env file.")
+            return
         eps_dictionary = {}
-        search_url = (
-            f"https://api.twelvedata.com/symbol_search"
-            f"?symbol={query}"
-            f"&apikey={api_key}"
-        )
+        search_url = "https://api.twelvedata.com/symbol_search"
+        search_params = {"symbol": query, "apikey": api_key}
         try:
-            search_response = requests.get(search_url)
+            search_response = requests.get(search_url, params=search_params, timeout=10)
+            search_response.raise_for_status()
             search_data = search_response.json()
         except Exception:
+            print("Could not connect to TwelveData symbol search.")
             return
         if search_data.get("status") == "error":
+            print(search_data.get("message", "TwelveData returned an error."))
             return
         matches = search_data.get("data", [])
         if not matches:
+            print("No stock symbol found for that search.")
             return
         best_match = matches[0]
         indian_matches = [m for m in matches if m.get("country") == "India"]
@@ -39,13 +64,11 @@ class Analyze:
         symbol = best_match["symbol"]
         exchange = best_match.get("exchange", "")
         td_symbol = f"{symbol}:{exchange}" if exchange else symbol
-        earnings_url = (
-            f"https://api.twelvedata.com/earnings"
-            f"?symbol={query}"
-            f"&apikey={api_key}"
-        )
+        earnings_url = "https://api.twelvedata.com/earnings"
+        earnings_params = {"symbol": td_symbol, "apikey": api_key}
         try:
-            earnings_response = requests.get(earnings_url)
+            earnings_response = requests.get(earnings_url, params=earnings_params, timeout=10)
+            earnings_response.raise_for_status()
             data = earnings_response.json()
         except Exception:
             data = {}
@@ -55,11 +78,12 @@ class Analyze:
             for item in data["earnings"]:
                 report_date = item["date"]
                 eps_val = item.get("eps_actual")
+                eps_num = safe_float(eps_val, None)
                 year = report_date[:4]
                 year_month = report_date[:7]
-                if eps_val is not None:
+                if eps_num is not None:
                     if year_month not in seen_months:
-                        temp_yearly.setdefault(year, []).append(float(eps_val))
+                        temp_yearly.setdefault(year, []).append(eps_num)
                         seen_months.add(year_month)
             for year, vals in temp_yearly.items():
                 eps_dictionary[year] = round(sum(vals), 2)
@@ -75,9 +99,10 @@ class Analyze:
             info = stock.info
         except Exception:
             info = {}
-        if info.get("trailingEps"):
+        trailing_eps = safe_float(info.get("trailingEps"), None)
+        if trailing_eps is not None:
             current_year_str = str(date.today().year)
-            eps_dictionary[current_year_str] = float(round(info.get("trailingEps"), 2))
+            eps_dictionary[current_year_str] = float(round(trailing_eps, 2))
         try:
             splits = stock.splits.sort_index(ascending=False)
             if not splits.empty:
@@ -116,7 +141,7 @@ class Analyze:
         if current_price is None:
             try:
                 current_price = getattr(stock.fast_info, 'last_price', None)
-            except:
+            except Exception:
                 pass
         total_debt = info.get("totalDebt")
         if total_debt is None:
@@ -157,19 +182,25 @@ class Analyze:
                 pass
         book_value = info.get("bookValue")
         date_current = date.today().strftime("%Y-%m-%d")
+        company_name = info.get("longName") or info.get("shortName") or best_match.get("name")
         industry_name = info.get("industry")
-        div_yield = info.get("dividendYield")
-        price = float(current_price) if current_price is not None else 0
+        sector_name = info.get("sector")
+        quote_type = info.get("quoteType")
+        dividend_yield = info.get("dividendYield")
+        dividend_rate = info.get("dividendRate")
+        market_cap = info.get("marketCap")
+        debt_to_equity = info.get("debtToEquity")
+        current_ratio = info.get("currentRatio")
+        price = safe_float(current_price)
         debt = total_debt
         net_inc = net_income
         free_c_f = free_cash_flow
         eps = eps_list
-        bv = float(book_value) if book_value is not None else 0
+        bv = safe_float(book_value)
         ind = industry_name
-        div = div_yield
         sales = info.get("totalRevenue")
         eps_gr = 0
-        if len(eps) > 1 and eps[-1] != 0:
+        if len(eps) > 1 and eps[-1] != 0 and eps[0] > 0 and eps[-1] > 0:
             eps_gr = ((eps[0] / eps[-1]) ** (1 / (len(eps) - 1)) - 1) * 100
         eps_gr_year_w = 0
         if len(eps) > 1 and eps[1] != 0:
@@ -188,12 +219,51 @@ class Analyze:
         if bv != 0:
             bv_ratio = price / bv
         roe = 0
-        if book_value != 0:
-            roe = eps[0]/book_value
+        if len(eps) > 0:
+            roe = safe_divide(eps[0], book_value)
         fcf_ratio = 0
-        if sales != 0:
-            fcf_ratio = free_c_f/sales
-        
+        fcf_ratio = safe_divide(free_c_f, sales)
+        div_P_ratio = 0
+        if len(eps) > 0:
+            div_P_ratio = safe_divide(dividend_rate, eps[0])
+        net_margin = 0
+        net_margin = safe_divide(net_inc, sales)
+        dividend_yield_pct = 0
+        dividend_yield_value = safe_float(dividend_yield, None)
+        if dividend_yield_value is not None:
+            dividend_yield_pct = dividend_yield_value * 100
+        print(
+            f"Symbol: {symbol}\n"
+            f"Exchange: {exchange}\n"
+            f"Company Name: {company_name}\n"
+            f"Sector: {sector_name}\n"
+            f"Industry: {industry_name}\n"
+            f"Quote Type: {quote_type}\n"
+            f"Date: {date_current}\n"
+            f"Current Price: {price}\n"
+            f"Market Cap: {market_cap}\n"
+            f"EPS: {eps[0] if len(eps) > 0 else 0}\n"
+            f"EPS Growth: {eps_gr}\n"
+            f"EPS Growth Year W: {eps_gr_year_w}\n"
+            f"PE Ratio: {pe_ratio}\n"
+            f"PEG Ratio: {peg_ratio}\n"
+            f"Book Value Ratio: {bv_ratio}\n"
+            f"ROE: {roe}\n"
+            f"FCF Ratio: {fcf_ratio}\n"
+            f"Net Margin: {net_margin}\n"
+            f"Debt: {debt}\n"
+            f"Debt to Equity: {debt_to_equity}\n"
+            f"Current Ratio: {current_ratio}\n"
+            f"Revenue: {sales}\n"
+            f"Net Income: {net_inc}\n"
+            f"Dividend: {dividend_rate}\n"
+            f"Dividend Yield: {dividend_yield_pct}%\n"
+            f"Dividend Payout Ratio: {div_P_ratio}\n"
+            f"Intrinsic PE: {intrinsic_pe}\n"
+            f"Intrinsic Value: {intrinsic_value}"
+        )
 
-a = Analyze()
-a.analyze_stock("apple")
+if __name__ == "__main__":
+    a = Analyze()
+    user_input = input("Please enter your stock: ")
+    a.analyze_stock(user_input)
