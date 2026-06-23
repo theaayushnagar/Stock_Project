@@ -228,10 +228,6 @@ class Analyze:
             div_P_ratio = safe_divide(dividend_rate, eps[0])
         net_margin = 0
         net_margin = safe_divide(net_inc, sales)
-        dividend_yield_pct = 0
-        dividend_yield_value = safe_float(dividend_yield, None)
-        if dividend_yield_value is not None:
-            dividend_yield_pct = dividend_yield_value * 100
         print(
             f"Symbol: {symbol}\n"
             f"Exchange: {exchange}\n"
@@ -257,7 +253,7 @@ class Analyze:
             f"Revenue: {sales}\n"
             f"Net Income: {net_inc}\n"
             f"Dividend: {dividend_rate}\n"
-            f"Dividend Yield: {dividend_yield_pct}%\n"
+            f"Dividend Yield: {dividend_yield}\n"
             f"Dividend Payout Ratio: {div_P_ratio}\n"
             f"Intrinsic PE: {intrinsic_pe}\n"
             f"Intrinsic Value: {intrinsic_value}"
