@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 import os
 import requests
 import pandas as pd
+
 load_dotenv()
 api_key = os.getenv("API_KEY")
 
@@ -57,10 +58,15 @@ class Analyze:
         best_match = matches[0]
         indian_matches = [m for m in matches if m.get("country") == "India"]
         if indian_matches:
-            best_match = next((m for m in indian_matches if m.get("exchange") == "NSE"),
-                         next((m for m in indian_matches if m.get("exchange") == "BSE"), indian_matches[0]))
+            best_match = next(
+                (m for m in indian_matches if m.get("exchange") == "NSE"),
+                next((m for m in indian_matches if m.get("exchange") == "BSE"), indian_matches[0])
+            )
         else:
-            best_match = next((m for m in matches if m.get("exchange") in ["NASDAQ", "NYSE"]), matches[0])
+            best_match = next(
+                (m for m in matches if m.get("exchange") in ["NASDAQ", "NYSE"]),
+                matches[0]
+            )
         symbol = best_match["symbol"]
         exchange = best_match.get("exchange", "")
         td_symbol = f"{symbol}:{exchange}" if exchange else symbol
@@ -197,14 +203,12 @@ class Analyze:
         free_c_f = free_cash_flow
         eps = eps_list
         bv = safe_float(book_value)
-        ind = industry_name
         sales = info.get("totalRevenue")
+        if dividend_yield and dividend_yield < 1:
+            dividend_yield *= 100
         eps_gr = 0
-        if len(eps) > 1 and eps[-1] != 0 and eps[0] > 0 and eps[-1] > 0:
+        if len(eps) > 1 and eps[-1] != 0:
             eps_gr = ((eps[0] / eps[-1]) ** (1 / (len(eps) - 1)) - 1) * 100
-        eps_gr_year_w = 0
-        if len(eps) > 1 and eps[1] != 0:
-            eps_gr_year_w = ((eps[0] - eps[1]) / eps[1]) * 100
         pe_ratio = 0
         if len(eps) > 0 and eps[0] != 0:
             pe_ratio = price / eps[0]
@@ -213,20 +217,15 @@ class Analyze:
         if len(eps) > 0:
             intrinsic_value = intrinsic_pe * eps[0]
         peg_ratio = 0
-        if eps_gr != 0:
-            peg_ratio = pe_ratio / eps_gr
+        if eps_gr > 0:
+            peg_ratio = pe_ratio / (eps_gr / 100)
         bv_ratio = 0
         if bv != 0:
             bv_ratio = price / bv
         roe = 0
-        if len(eps) > 0:
-            roe = safe_divide(eps[0], book_value)
-        fcf_ratio = 0
+        roe = safe_divide(net_inc, info.get("totalStockholdersEquity"))
         fcf_ratio = safe_divide(free_c_f, sales)
-        div_P_ratio = 0
-        if len(eps) > 0:
-            div_P_ratio = safe_divide(dividend_rate, eps[0])
-        net_margin = 0
+        div_P_ratio = safe_divide(dividend_rate, eps[0] if len(eps) > 0 else 0)
         net_margin = safe_divide(net_inc, sales)
         print(
             f"Symbol: {symbol}\n"
@@ -240,7 +239,6 @@ class Analyze:
             f"Market Cap: {market_cap}\n"
             f"EPS: {eps[0] if len(eps) > 0 else 0}\n"
             f"EPS Growth: {eps_gr}\n"
-            f"EPS Growth Year W: {eps_gr_year_w}\n"
             f"PE Ratio: {pe_ratio}\n"
             f"PEG Ratio: {peg_ratio}\n"
             f"Book Value Ratio: {bv_ratio}\n"
@@ -258,7 +256,6 @@ class Analyze:
             f"Intrinsic PE: {intrinsic_pe}\n"
             f"Intrinsic Value: {intrinsic_value}"
         )
-
 if __name__ == "__main__":
     a = Analyze()
     user_input = input("Please enter your stock: ")

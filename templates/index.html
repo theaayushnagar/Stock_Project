@@ -1,48 +1,73 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Stock Intelligence Dashboard</title>
+    <title>Stock Analyzer</title>
     <link rel="stylesheet" href="/static/style.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 </head>
 
 <body>
-
-<div class="bg-glow"></div>
+<div class="bg"></div>
+<div class="noise"></div>
 
 <div class="container">
 
     <div class="header">
-        <div class="title">Stock Intelligence Engine</div>
-        <div class="subtitle">Fundamentals • Valuation • Quality Score</div>
+        <div class="title">Stock Analyzer</div>
+        <div class="sub">Financial reasoning system</div>
     </div>
 
-    <form method="POST" class="search-box" onsubmit="startLoading()">
-        <input name="stock" placeholder="Enter stock (MRF, TCS, AAPL...)" required>
-        <button id="btn">Analyze</button>
+    <form method="POST" class="search" onsubmit="start()">
+        <input name="stock" placeholder="Symbol (AAPL, MRF, TCS...)" required>
+        <button id="btn">Run Model</button>
     </form>
 
-    <div id="loading" class="loading hidden">
-        <div class="spinner"></div>
-        Fetching market intelligence...
-    </div>
+    <div id="loading" class="loading hidden">Fetching values ......</div>
 
     {% if result %}
-    <div class="dashboard" id="dashboard">
+    <div class="grid">
 
-        <div class="card full">
-            <pre>{{ result }}</pre>
+        <!-- MAIN OUTPUT -->
+        <div class="panel main">
+            <pre id="raw">{{ result }}</pre>
         </div>
 
-        <div class="card score-card">
-            <div class="score-label">Quality Score</div>
-            <div class="score-ring">
+        <!-- SCORE -->
+        <div class="panel score">
+            <div class="label">Composite Score</div>
+            <div class="ring">
                 <svg>
                     <circle class="bg"></circle>
-                    <circle class="progress" id="scoreCircle"></circle>
+                    <circle class="progress" id="circle"></circle>
                 </svg>
-                <div class="score-text" id="scoreText">0</div>
+                <div class="val" id="score">0</div>
             </div>
+            <div class="tag">Risk-adjusted model output</div>
+        </div>
+
+        <!-- METRICS GRID -->
+        <div class="panel metrics">
+
+            <div class="card">
+                <div class="k">PE</div>
+                <div class="v" id="pe">0</div>
+            </div>
+
+            <div class="card">
+                <div class="k">ROE</div>
+                <div class="v" id="roe">0</div>
+            </div>
+
+            <div class="card">
+                <div class="k">PEG</div>
+                <div class="v" id="peg">0</div>
+            </div>
+
+            <div class="card">
+                <div class="k">Margin</div>
+                <div class="v" id="margin">0</div>
+            </div>
+
         </div>
 
     </div>
@@ -53,4 +78,7 @@
 <script src="/static/app.js"></script>
 
 </body>
+<footer class="footer">
+    All Rights Reserved • Made by Aayush Nagar
+</footer>
 </html>
