@@ -33,11 +33,12 @@ window.onload = function(){
 };
 
 function get(text, key){
-    const escaped = key.replace(/[.*+?^{}()|[]\]/g, "\\$&");
-    const match = text.match(new RegExp(escaped + ":\\s*(-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?)", "i"));
-    return match ? Number(match[1]) : 0;
-}
+    const line = text.split("\n").find(item => item.startsWith(key + ":"));
+    if(!line) return 0;
 
+    const value = Number(line.slice(key.length + 1).trim().split(/\s+/)[0]);
+    return Number.isFinite(value) ? value : 0;
+}
 function animateScore(score){
     const circle = document.getElementById("circle");
     const value = document.getElementById("score");
