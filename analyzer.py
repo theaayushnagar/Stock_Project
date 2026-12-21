@@ -1,12 +1,20 @@
 import yfinance as yf
 from datetime import date
-from dotenv import load_dotenv
+from dotenv import dotenv_values
+from pathlib import Path
 import os
 import requests
 import pandas as pd
 
-load_dotenv()
-api_key = os.getenv("API_KEY")
+PROJECT_ROOT = Path(__file__).resolve().parent
+
+
+def get_api_key():
+    environment_key = os.getenv("API_KEY")
+    if environment_key and environment_key.strip():
+        return environment_key.strip()
+    file_key = dotenv_values(PROJECT_ROOT / ".env").get("API_KEY")
+    return file_key.strip() if isinstance(file_key, str) and file_key.strip() else None
 
 
 def safe_float(value, default=0):
@@ -31,13 +39,12 @@ def safe_divide(numerator, denominator, default=0):
 
 class Analyze:
     def analyze_stock(self, query):
-        query = query.strip()
+        query = (query or "").strip()
         if not query:
-            print("Please enter a stock symbol or company name.")
-            return
+            return "Please enter a stock symbol or company name."
+        api_key = get_api_key()
         if not api_key:
-            print("Missing API_KEY in your .env file.")
-            return
+            return "Missing API_KEY. Set it in the deployment environment or project .env file."
         eps_dictionary = {}
         search_url = "https://api.twelvedata.com/symbol_search"
         search_params = {"symbol": query, "apikey": api_key}
@@ -46,15 +53,12 @@ class Analyze:
             search_response.raise_for_status()
             search_data = search_response.json()
         except Exception:
-            print("Could not connect to TwelveData symbol search.")
-            return
+            return "Could not connect to TwelveData symbol search. Check your network and try again."
         if search_data.get("status") == "error":
-            print(search_data.get("message", "TwelveData returned an error."))
-            return
+            return f"TwelveData error: {search_data.get('message', 'request rejected')}"
         matches = search_data.get("data", [])
         if not matches:
-            print("No stock symbol found for that search.")
-            return
+            return "No stock symbol found for that search. Check the ticker or company name."
         best_match = matches[0]
         indian_matches = [m for m in matches if m.get("country") == "India"]
         if indian_matches:
@@ -120,7 +124,10 @@ class Analyze:
         except Exception:
             pass
         if len(eps_dictionary) < 4:
-            financials = stock.financials
+            try:
+                financials = stock.financials
+            except Exception:
+                financials = pd.DataFrame()
             if not financials.empty:
                 target_row = 'Basic EPS' if 'Basic EPS' in financials.index else 'Diluted EPS'
                 if target_row in financials.index:
@@ -207,7 +214,7 @@ class Analyze:
         if dividend_yield and dividend_yield < 1:
             dividend_yield *= 100
         eps_gr = 0
-        if len(eps) > 1 and eps[-1] != 0:
+        if len(eps) > 1 and eps[-1] > 0 and eps[0] > 0:
             eps_gr = ((eps[0] / eps[-1]) ** (1 / (len(eps) - 1)) - 1) * 100
         pe_ratio = 0
         if len(eps) > 0 and eps[0] != 0:
@@ -227,7 +234,7 @@ class Analyze:
         fcf_ratio = safe_divide(free_c_f, sales)
         div_P_ratio = safe_divide(dividend_rate, eps[0] if len(eps) > 0 else 0)
         net_margin = safe_divide(net_inc, sales)
-        print(
+        return (
             f"Symbol: {symbol}\n"
             f"Exchange: {exchange}\n"
             f"Company Name: {company_name}\n"
@@ -259,4 +266,4 @@ class Analyze:
 if __name__ == "__main__":
     a = Analyze()
     user_input = input("Please enter your stock: ")
-    a.analyze_stock(user_input)
+    print(a.analyze_stock(user_input))
